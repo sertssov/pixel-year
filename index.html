@@ -83,7 +83,7 @@ function enter(){
   var n=+(sessionStorage.getItem('pyn')||0);
   if(n>3){sessionStorage.removeItem('pyn');return Promise.reject(new Error('loop'))}
   sessionStorage.setItem('pyn',n+1);
-  location.replace('app/index.html');
+  location.replace('app/index.html'+location.search+location.hash);
   return new Promise(function(){});
 }
 var err=$('err'),btn=$('go'),pw=$('pw'),box=$('box');

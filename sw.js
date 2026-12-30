@@ -53,6 +53,70 @@ function resp(req,ent,pt){
   h['Content-Length']=String(len);
   return new Response(req.method==='HEAD'?null:pt,{status:200,headers:h});
 }
+// The gift remains password-protected. Amend only the decrypted application code,
+// never the encrypted manifest or media.
+function mediaPatch(rel, pt) {
+  if (rel !== 'audio.js' && rel !== 'game.js') return pt;
+  var original = new TextDecoder().decode(pt), s = original;
+  var ok = true;
+  function swap(a,b) {
+    if (s.indexOf(a) < 0 || s.indexOf(a) !== s.lastIndexOf(a)) { ok = false; return; }
+    s = s.replace(a, function(){return b;});
+  }
+  if (rel === 'audio.js') {
+    swap('function unlock() {', 'function unlock() {\n    if (ST.mediaHold) return;');
+    swap('function wakeCtx() {', 'function wakeCtx() { if (ST.mediaHold) return; if (ST.mediaFileWanted && ST.fileEl && !ST.muted && !ST.hidden) { const p = ST.fileEl.play(); p && p.catch && p.catch(() => {}); ST.mediaFileWanted = false; }');
+    swap('const p = ST.fileEl.play(); p && p.catch && p.catch(() => { }); ST.curId', 'if (ST.mediaHold) ST.mediaFileWanted = true; else { const p = ST.fileEl.play(); p && p.catch && p.catch(() => { }); } ST.curId');
+    swap('    duck(on) {', `    holdForMedia(on) {
+      on = !!on;
+      if (on === !!ST.mediaHold) return;
+      ST.mediaHold = on;
+      if (on) {
+        if (ST.fileEl && !ST.fileEl.paused) { ST.mediaFileWanted = true; ST.fileEl.pause(); }
+        suspendCtx();
+        if (ST.el) ST.el.pause();
+      } else if (!ST.muted && !ST.hidden) {
+        wakeCtx();
+      }
+    },
+    duck(on) {`);
+  } else {
+    swap('let VOX = null;', `let VOX = null;
+const activeMemories = new Set();
+let memoryRelease = 0;
+function syncMemorySound() {
+  clearTimeout(memoryRelease);
+  if (activeMemories.size) {
+    if (Sound.holdForMedia) Sound.holdForMedia(true);
+  } else {
+    memoryRelease = setTimeout(() => {
+      if (!activeMemories.size && Sound.holdForMedia) Sound.holdForMedia(false);
+    }, 60);
+  }
+}
+function trackMemoryMedia(el) {
+  const start = () => { if (!el.paused && !el.ended) { activeMemories.add(el); syncMemorySound(); } };
+  const end = () => { activeMemories.delete(el); syncMemorySound(); };
+  el.addEventListener('play', start);
+  el.addEventListener('playing', start);
+  ['pause', 'ended', 'error', 'abort', 'emptied'].forEach(e => el.addEventListener(e, end));
+  return el;
+}
+function releaseMemoryMedia(el) {
+  if (!el) return;
+  el.pause();
+  activeMemories.delete(el);
+  syncMemorySound();
+}`);
+    swap('const a = new Audio(v.src); VOX = a;', 'const a = trackMemoryMedia(new Audio(v.src)); VOX = a;');
+    swap('VO.el = new Audio(VO.src);', 'VO.el = trackMemoryMedia(new Audio(VO.src));');
+    swap("box.innerHTML = ''; box.classList.remove('land');", "releaseMemoryMedia(box.querySelector('video')); box.innerHTML = ''; box.classList.remove('land');");
+    swap("const v = document.createElement('video'); v.src = it.src;", "const v = trackMemoryMedia(document.createElement('video')); v.src = it.src;");
+    swap("if (v) v.pause(); hide($('#viewer'));", "if (v) releaseMemoryMedia(v); hide($('#viewer'));");
+  }
+  return ok ? new TextEncoder().encode(s).buffer : pt;
+}
+
 function handle(req){
   var u=new URL(req.url),rel=decodeURIComponent(u.pathname.slice(APP.length));
   if(rel===''||rel.slice(-1)==='/')rel+='index.html';
@@ -61,7 +125,7 @@ function handle(req){
     if(!ok)return back();
     var ent=man[rel];
     if(!ent)return new Response('Not found',{status:404});
-    return blob(ent).then(function(pt){return resp(req,ent,pt)});
+    return blob(ent).then(function(pt){return resp(req,ent,mediaPatch(rel,pt))});
   }).catch(function(){return new Response('',{status:503})});
 }
 self.addEventListener('install',function(){self.skipWaiting()});
